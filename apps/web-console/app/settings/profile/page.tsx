@@ -40,7 +40,7 @@ export default function UserProfilePage() {
                 return;
             }
 
-            const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/auth/me`, {
+            const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/auth/me`, {
                 headers: {
                     'Authorization': `Bearer ${token}`
                 }
@@ -82,7 +82,7 @@ export default function UserProfilePage() {
         setSaving(true);
         try {
             const token = localStorage.getItem('token');
-            const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/auth/profile`, {
+            const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/auth/profile`, {
                 method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json',
@@ -130,7 +130,7 @@ export default function UserProfilePage() {
         
         try {
              const token = localStorage.getItem('token');
-             const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/v1/storage/upload/avatar`, {
+             const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/api/v1/storage/upload/avatar`, {
                 method: 'POST',
                 headers: {
                     'Authorization': `Bearer ${token}`
@@ -140,7 +140,7 @@ export default function UserProfilePage() {
             
             if (res.ok) {
                 const data = await res.json();
-                const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+                const apiUrl = process.env.NEXT_PUBLIC_API_URL || '';
                 
                 const fullUrl = data.url.startsWith('http') ? data.url : `${apiUrl}${data.url}`;
                 
@@ -164,7 +164,7 @@ export default function UserProfilePage() {
     
     const updateProfileAvatar = async (avatarUrl: string) => {
         const token = localStorage.getItem('token');
-        await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/auth/profile`, {
+        await fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/auth/profile`, {
             method: 'PATCH',
             headers: {
                 'Content-Type': 'application/json',
@@ -189,7 +189,7 @@ export default function UserProfilePage() {
         
         try {
              const token = localStorage.getItem('token');
-             await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/auth/profile`, {
+             await fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/auth/profile`, {
                 method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json',

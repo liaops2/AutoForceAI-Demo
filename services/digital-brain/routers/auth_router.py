@@ -88,8 +88,16 @@ def create_organization(
     db.commit()
     
     # Return updated user info (LoginResponse style)
+    # Generate a fresh JWT so the frontend always has a valid token
+    fresh_token = create_access_token(data={
+        "sub": user.username,
+        "user_id": user.id,
+        "role": user.role,
+        "org_id": new_org.id,
+        "nickname": user.nickname
+    })
     return {
-        "access_token": "valid_session", # Frontend should keeping using current token
+        "access_token": fresh_token,
         "token_type": "bearer",
         "user_id": user.id,
         "username": user.username,
@@ -113,8 +121,17 @@ def get_current_user_info(
     if user.organization_id:
         org = db.query(Organization).filter(Organization.id == user.organization_id).first()
         
+    # Generate fresh JWT (NOT "valid_session") so frontend always has a valid token
+    fresh_token = create_access_token(data={
+        "sub": user.username,
+        "user_id": user.id,
+        "role": user.role.value if hasattr(user.role, 'value') else user.role,
+        "org_id": user.organization_id,
+        "nickname": user.nickname,
+        "avatar": user.avatar
+    })
     return {
-        "access_token": "valid_session", # Mock token just to satisfy schema
+        "access_token": fresh_token,
         "token_type": "bearer",
         "user_id": user.id,
         "username": user.username,
@@ -150,8 +167,17 @@ def join_organization(
     user.role = UserRole.USER.value
     db.commit()
     
+    # Generate fresh JWT for the join response
+    fresh_token = create_access_token(data={
+        "sub": user.username,
+        "user_id": user.id,
+        "role": user.role,
+        "org_id": org.id,
+        "nickname": user.nickname,
+        "avatar": user.avatar
+    })
     return {
-        "access_token": "valid_session",
+        "access_token": fresh_token,
         "token_type": "bearer",
         "user_id": user.id,
         "username": user.username,
@@ -193,6 +219,7 @@ def wechat_login(request: WeChatLoginRequest, db: Session = Depends(get_shared_d
         # Mock Logic for Dev
         openid = f"gh_{request.code}"
         nickname = f"User_{request.code[-4:]}"
+        avatar_url = None  # Mock mode has no avatar
     else:
         # Real WeChat API Exchange
         token_url = f"https://api.weixin.qq.com/sns/oauth2/access_token?appid={WECHAT_APP_ID}&secret={WECHAT_APP_SECRET}&code={request.code}&grant_type=authorization_code"

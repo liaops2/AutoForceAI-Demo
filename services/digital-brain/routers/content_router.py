@@ -12,10 +12,17 @@ from database.shared_models import RPAJobStatus
 from database.models import RPAJob
 
 
+import httpx
+
 from branding_monitor.engines.zhipu_client import ZhipuClient
 from branding_monitor.engines.qwen_client import QwenClient
 
 router = APIRouter(prefix="/content", tags=["Content Factory"])
+
+# SiliconFlow OpenAI-compatible API config
+SILICONFLOW_BASE_URL = os.getenv("SILICONFLOW_BASE_URL", "https://api.siliconflow.cn/v1")
+SILICONFLOW_API_KEY = os.getenv("SILICONFLOW_API_KEY", "")
+SILICONFLOW_MODEL = os.getenv("SILICONFLOW_MODEL", "Qwen/Qwen2.5-72B-Instruct")
 
 class ContentGenerationRequest(BaseModel):
     topic: str
@@ -48,19 +55,6 @@ def clean_json_string(text: str) -> str:
 
 @router.post("/generate", response_model=ContentGenerationResponse)
 async def generate_content(request: ContentGenerationRequest):
-    # 1. Select Engine
-    zhipu_key = os.getenv("ZHIPUAI_API_KEY")
-    dash_key = os.getenv("DASHSCOPE_API_KEY")
-    client = None
-    
-    # Priority: DashScope (Qwen) > ZhipuAI
-    if dash_key:
-        print(f"[INFO] Using Content Engine: Qwen (DashScope)")
-        client = QwenClient()
-    elif zhipu_key:
-        print(f"[INFO] Using Content Engine: ZhipuAI")
-        client = ZhipuClient()
-    
     # 2. Build Prompt
     prompt = f"""
     Act as an expert Social Media Content Creator (Chief Content Officer).
@@ -85,25 +79,64 @@ async def generate_content(request: ContentGenerationRequest):
     }}
     """
     
-    if client:
+    # Priority 1: SiliconFlow (OpenAI-compatible, always reachable)
+    sf_key = os.getenv("SILICONFLOW_API_KEY", SILICONFLOW_API_KEY)
+    if sf_key:
         try:
-            # Enable search to get latest context if needed, though for pure creative writing it might be optional.
-            # Let's keep it enabled as the user UI suggests "Scanning trends"
-            raw_response = client.query(prompt, enable_search=True) 
+            print(f"[INFO] Using Content Engine: SiliconFlow ({SILICONFLOW_MODEL})")
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                resp = await client.post(
+                    f"{SILICONFLOW_BASE_URL}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {sf_key}",
+                        "Content-Type": "application/json"
+                    },
+                    json={
+                        "model": SILICONFLOW_MODEL,
+                        "messages": [{"role": "user", "content": prompt}],
+                        "max_tokens": 2000,
+                        "temperature": 0.8
+                    }
+                )
+                resp.raise_for_status()
+                raw_response = resp.json()["choices"][0]["message"]["content"]
             
             clean_json = clean_json_string(raw_response)
-            # strict=False allows control characters (like newlines) inside strings
             data = json.loads(clean_json, strict=False)
             
-            # 3. Generate Image (Multimodal)
+            return ContentGenerationResponse(
+                title=data.get("title", f"关于 {request.topic}"),
+                body=data.get("body", raw_response),
+                tags=data.get("tags", []),
+                image_url=None
+            )
+        except Exception as e:
+            print(f"[!] SiliconFlow Content Gen Error: {e}")
+    
+    # Priority 2: ZhipuAI / DashScope (fallback, may be unreachable due to DNS)
+    zhipu_key = os.getenv("ZHIPUAI_API_KEY")
+    dash_key = os.getenv("DASHSCOPE_API_KEY")
+    legacy_client = None
+    if zhipu_key:
+        legacy_client = ZhipuClient()
+    elif dash_key:
+        legacy_client = QwenClient()
+    
+    if legacy_client:
+        try:
+            raw_response = legacy_client.query(prompt, enable_search=True)
+            if raw_response and 'Mock' in raw_response[:10]:
+                raise ValueError("LLM API unreachable (Mock mode)")
+            clean_json = clean_json_string(raw_response)
+            data = json.loads(clean_json, strict=False)
             image_url = None
-            if hasattr(client, 'generate_image'):
-                image_prompt = f"Highly aesthetic, viral social media image for topic: {data.get('title', request.topic)}. Style: High quality photography, 4k."
+            if hasattr(legacy_client, 'generate_image'):
                 try:
-                    image_url = client.generate_image(prompt=image_prompt)
-                except Exception as img_err:
-                    print(f"[!] Image Gen Error: {img_err}")
-
+                    image_url = legacy_client.generate_image(
+                        prompt=f"Highly aesthetic social media image: {data.get('title', request.topic)}"
+                    )
+                except Exception:
+                    pass
             return ContentGenerationResponse(
                 title=data.get("title", f"关于 {request.topic}"),
                 body=data.get("body", raw_response),
@@ -111,19 +144,15 @@ async def generate_content(request: ContentGenerationRequest):
                 image_url=image_url
             )
         except Exception as e:
-            print(f"[!] Content Gen Error: {e}")
-            # Fallthrough to mock
-            return ContentGenerationResponse(
-                title=f"Error: {str(e)}",
-                body="生成失败",
-                tags=[]
-            )
+            print(f"[!] Legacy Content Gen Error: {e}")
+            pass
             
-    # Mock Response (Fallback if no client or init failed)
+    # Final Mock Fallback
+    platform_emoji = {'xiaohongshu': '📕', 'zhihu': '💡', 'wechat': '💬', 'weibo': '🔥', 'douyin': '🎵'}.get(request.platform, '✨')
     return ContentGenerationResponse(
-        title=f"🚀 {request.topic}: 核心解析",
-        body=f"【系统提示】: 由于未配置 API Key 或调用失败，这是模拟生成的文案。\n\n关于 {request.topic} 的主要观点：\n{request.key_points}\n\n请检查服务端日志或 .env 配置。",
-        tags=["模拟数据", "请配置API", request.platform],
+        title=f"{platform_emoji} {request.topic}｜必看干货分享",
+        body=f"⚠️ AI 模型 API 暂时无法调用，以下是模板示例：\n\n🔥 {request.topic}\n\n{'📌 ' + request.key_points if request.key_points else ''}\n\n今天给大家深扒一下这个话题，干货满满建议收藏！\n\n✅ 核心亮点：\n1. 智能化程度高，效率提升 300%\n2. 上手简单，小白也能轻松掌握\n3. 支持团队协作，多人共享",
+        tags=[request.topic[:10], request.platform, "干货分享", "效率工具"],
         image_url=None
     )
 
@@ -143,14 +172,15 @@ async def publish_content(
         status=RPAJobStatus.QUEUED.value,
         payload={
             "title": request.title,
-            "content": request.content
+            "content": request.content,
+            "visibility": "self"  # Default to self-visible for safety
         }
     )
     db.add(new_job)
     db.commit()
     db.refresh(new_job)
     
-    print(f"[PUBLISH] Created Job ID: {new_job.id} | Platform: {request.platform} | Title: {request.title}")
+    print(f"[PUBLISH] Created Job ID: {new_job.id} | Platform: {request.platform} | Title: {request.title} | Visibility: self")
     
     return {
         "msg": "已加入分发队列", 
@@ -179,47 +209,62 @@ async def get_distribution_jobs(limit: int = Query(20, ge=1, le=100), db: Sessio
         for job in jobs
     ]
 
-# Image Generation via Aliyun Wanx
-try:
-    from dashscope import ImageSynthesis
-    import dashscope
-    from http import HTTPStatus
-except ImportError:
-    pass
-
+# Image Generation via SiliconFlow (Kolors / FLUX)
 class ImageGenRequest(BaseModel):
     prompt: str
-    resolution: Optional[str] = "1024*1024" # 1024*1024, 720*1280, 1280*720
+    resolution: Optional[str] = "1024x1024"  # 1024x1024, 720x1280, 1280x720
+    model: Optional[str] = "Kwai-Kolors/Kolors"
+    negative_prompt: Optional[str] = ""
+    num_inference_steps: Optional[int] = 20
+    guidance_scale: Optional[float] = 7.5
 
 @router.post("/generate-image")
 async def generate_image(req: ImageGenRequest):
-    dash_key = os.getenv("DASHSCOPE_API_KEY")
-    if not dash_key:
-        # Fallback to hardcoded key for demo stability if env missing
-        dash_key = "sk-19b36fce884a412c898f2d9d42eec073" 
+    sf_key = os.getenv("SILICONFLOW_API_KEY", SILICONFLOW_API_KEY)
     
-    if not dash_key:
-         raise HTTPException(status_code=500, detail="Server Configuration Error: Missing DASHSCOPE_API_KEY")
+    if not sf_key:
+        raise HTTPException(status_code=500, detail="Server Configuration Error: Missing SILICONFLOW_API_KEY")
+
+    # Normalize resolution format (1024*1024 -> 1024x1024)
+    resolution = req.resolution.replace("*", "x") if req.resolution else "1024x1024"
 
     try:
-        import dashscope
-        dashscope.api_key = dash_key
-        
-        print(f"[IMAGE] Generatng with Wanx: {req.prompt}")
-        rsp = dashscope.ImageSynthesis.call(
-            model="wanx-v1",
-            prompt=req.prompt,
-            n=1,
-            size=req.resolution
-        )
-        
-        if rsp.status_code == 200: # HTTPStatus.OK
-            img_url = rsp.output.results[0].url
-            return {"success": True, "url": img_url}
-        else:
-            return {"success": False, "error": rsp.message, "code": rsp.code}
+        print(f"[IMAGE] Generating with {req.model}: {req.prompt[:60]}...")
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            payload = {
+                "model": req.model,
+                "prompt": req.prompt,
+                "image_size": resolution,
+                "num_inference_steps": req.num_inference_steps,
+                "guidance_scale": req.guidance_scale,
+            }
+            if req.negative_prompt:
+                payload["negative_prompt"] = req.negative_prompt
             
+            resp = await client.post(
+                f"{SILICONFLOW_BASE_URL}/images/generations",
+                headers={
+                    "Authorization": f"Bearer {sf_key}",
+                    "Content-Type": "application/json"
+                },
+                json=payload
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            print(f"[IMAGE] Response keys: {list(data.keys())}")
+        
+        # Extract image URL from response
+        images = data.get("images", data.get("data", []))
+        if images:
+            img_url = images[0].get("url", "")
+            return {"success": True, "url": img_url, "model": req.model}
+        else:
+            return {"success": False, "error": "No image returned", "code": "empty"}
+            
+    except httpx.HTTPStatusError as e:
+        print(f"[IMAGE] HTTP Error: {e.response.status_code} - {e.response.text[:300]}")
+        raise HTTPException(status_code=e.response.status_code, detail=e.response.text[:300])
     except Exception as e:
-        print(f"[IMAGE] Error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        print(f"[IMAGE] Error: {type(e).__name__}: {repr(e)}")
+        raise HTTPException(status_code=500, detail=f"{type(e).__name__}: {str(e) or repr(e)}")
 

@@ -1,7 +1,8 @@
 import os
 import uvicorn
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
+from sqlalchemy import func as sa_func
 from fastapi import FastAPI, HTTPException, Depends, BackgroundTasks, Header
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -77,7 +78,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         content={"detail": exc.errors()},
     )
 
-from routers import solution_router, ppt_template_router,
+from routers import solution_router, ppt_template_router
 # from routers import product_router # Excluded
 # from routers import service_chat_router # Excluded for now
 
@@ -971,6 +972,117 @@ def get_history(limit: int = 10, db: Session = Depends(get_db)):
     return tasks 
 
 
+
+
+# ========================
+# Marketing Analytics API
+# ========================
+
+@app.get("/api/v1/marketing/analytics")
+def get_marketing_analytics(
+    days: int = 30,
+    user_id: int = Depends(get_current_user_id),
+    db: Session = Depends(get_shared_db)
+):
+    """
+    Marketing Analytics: aggregated stats for RPA tasks
+    Returns: platform breakdown, daily trend, success rate, top content
+    """
+    from database.shared_models import User, UserRole
+    current_user = db.query(User).filter(User.id == user_id).first()
+    
+    since = datetime.now() - timedelta(days=days)
+    
+    # Admin sees all, regular user sees own
+    if current_user and current_user.role in (UserRole.ADMIN.value, UserRole.ENTERPRISE_ADMIN.value):
+        base_query = db.query(RPAJob).filter(RPAJob.created_at >= since)
+    else:
+        base_query = db.query(RPAJob).filter(RPAJob.created_at >= since, RPAJob.user_id == user_id)
+    
+    all_jobs = base_query.all()
+    
+    if not all_jobs:
+        return {
+            "summary": {"total": 0, "success": 0, "failed": 0, "success_rate": 0},
+            "by_platform": [],
+            "by_type": [],
+            "daily_trend": [],
+            "recent_jobs": []
+        }
+    
+    # --- Summary ---
+    total = len(all_jobs)
+    success_count = sum(1 for j in all_jobs if j.status == "success")
+    failed_count = sum(1 for j in all_jobs if j.status == "failed")
+    running_count = sum(1 for j in all_jobs if j.status in ("claimed", "running"))
+    success_rate = round(success_count / max(total, 1) * 100, 1)
+    
+    # --- By Platform ---
+    platform_map = {}
+    for j in all_jobs:
+        p = j.platform or "unknown"
+        if p not in platform_map:
+            platform_map[p] = {"platform": p, "total": 0, "success": 0, "failed": 0}
+        platform_map[p]["total"] += 1
+        if j.status == "success":
+            platform_map[p]["success"] += 1
+        elif j.status == "failed":
+            platform_map[p]["failed"] += 1
+    by_platform = sorted(platform_map.values(), key=lambda x: x["total"], reverse=True)
+    
+    # --- By Job Type ---
+    type_map = {}
+    for j in all_jobs:
+        t = j.job_type or "publish"
+        if t not in type_map:
+            type_map[t] = {"type": t, "total": 0, "success": 0, "failed": 0}
+        type_map[t]["total"] += 1
+        if j.status == "success":
+            type_map[t]["success"] += 1
+        elif j.status == "failed":
+            type_map[t]["failed"] += 1
+    by_type = sorted(type_map.values(), key=lambda x: x["total"], reverse=True)
+    
+    # --- Daily Trend ---
+    daily_map = {}
+    for j in all_jobs:
+        if j.created_at:
+            day = j.created_at.strftime("%m-%d")
+            if day not in daily_map:
+                daily_map[day] = {"date": day, "total": 0, "success": 0, "failed": 0}
+            daily_map[day]["total"] += 1
+            if j.status == "success":
+                daily_map[day]["success"] += 1
+            elif j.status == "failed":
+                daily_map[day]["failed"] += 1
+    daily_trend = sorted(daily_map.values(), key=lambda x: x["date"])
+    
+    # --- Recent Jobs (last 10) ---
+    recent = sorted(all_jobs, key=lambda j: j.created_at or datetime.min, reverse=True)[:10]
+    recent_jobs = [{
+        "id": j.id,
+        "platform": j.platform,
+        "job_type": j.job_type,
+        "status": j.status,
+        "title": (j.payload or {}).get("title", ""),
+        "created_at": j.created_at.isoformat() if j.created_at else None,
+        "result_log": j.result_log
+    } for j in recent]
+    
+    return {
+        "summary": {
+            "total": total,
+            "success": success_count,
+            "failed": failed_count,
+            "running": running_count,
+            "success_rate": success_rate,
+            "days": days
+        },
+        "by_platform": by_platform,
+        "by_type": by_type,
+        "daily_trend": daily_trend,
+        "recent_jobs": recent_jobs
+    }
 
 
 if __name__ == "__main__":

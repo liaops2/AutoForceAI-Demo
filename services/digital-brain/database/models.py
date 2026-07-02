@@ -216,7 +216,7 @@ class DigitalEmployee(Base):
     id = Column(Integer, primary_key=True, index=True)
     project_id = Column(Integer, ForeignKey("projects.id"))
     name = Column(String)  # Arthur, Leo, Doc
-    role = Column(Enum(AgentRole))
+    role = Column(String)  # strategist, executor, archivist, customer_service
     description = Column(Text)
     avatar_url = Column(String)
     
@@ -305,7 +305,7 @@ class MissionTask(Base):
     description = Column(Text)
     task_type = Column(String) # research, generate_content, rpa_action
     
-    status = Column(Enum(TaskStatus), default=TaskStatus.PENDING)
+    status = Column(String, default="pending")  # pending, running, completed, failed
     order_index = Column(Integer) # Execution order
     
     # Dependencies

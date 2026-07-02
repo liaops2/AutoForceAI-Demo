@@ -40,7 +40,7 @@ export default function UsersPage() {
     const [isRefreshing, setIsRefreshing] = useState(false);
     const [selectedUser, setSelectedUser] = useState<User | null>(null);
 
-    const API_BASE = `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8002'}/api/v1/admin`;
+    const API_BASE = `${process.env.NEXT_PUBLIC_API_URL || ''}/api/v1/admin`;
 
     const fetchUsers = async () => {
         if (!token) return;

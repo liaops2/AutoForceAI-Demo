@@ -1,6 +1,6 @@
 from playwright.sync_api import sync_playwright, Browser, Page, BrowserContext
 from loguru import logger
-from .config import HEADLESS, BROWSER_TYPE, USER_DATA_DIR
+from .config import HEADLESS, BROWSER_TYPE, USER_DATA_DIR, CDP_ENDPOINT
 
 class BrowserManager:
     def __init__(self):
@@ -8,18 +8,11 @@ class BrowserManager:
         self.context = None # Using persistent context directly
 
     def start(self):
-        logger.info(f"Starting Browser Manager (Persistent Mode) - Type: {BROWSER_TYPE}, Headless: {HEADLESS}")
-        logger.info(f"User Data Dir: {USER_DATA_DIR}")
-        
-        # Ensure User Data Dir is not locked by zombie processes
-        # This is a bit aggressive but helps if "Old Client" is stuck
-        import shutil
-        import os
-        if os.path.exists(os.path.join(USER_DATA_DIR, "SingletonLock")):
-             try:
-                 os.remove(os.path.join(USER_DATA_DIR, "SingletonLock"))
-                 logger.warning("Removed stale SingletonLock from User Data Directory.")
-             except Exception: pass
+        logger.info(f"Starting Browser Manager - Type: {BROWSER_TYPE}, Headless: {HEADLESS}")
+        if CDP_ENDPOINT:
+            logger.info(f"CDP Mode: Connecting to user's Chrome at {CDP_ENDPOINT}")
+        else:
+            logger.info(f"User Data Dir: {USER_DATA_DIR}")
         
         # FIX for PyInstaller: Ensure we don't look for bundled browsers if they don't exist
         import os
@@ -34,8 +27,35 @@ class BrowserManager:
             logger.info("Playwright driver started.")
         except Exception as e:
             logger.critical(f"Failed to start Playwright driver: {e}")
-            # If WinError 2 here, it implies the 'node' executable or driver script is missing from the bundle.
             raise e
+        
+        # CDP Mode: Connect to user's existing Chrome browser
+        if CDP_ENDPOINT:
+            try:
+                logger.info(f"Connecting to Chrome via CDP: {CDP_ENDPOINT}")
+                # Use connect_over_cdp for HTTP endpoints
+                if CDP_ENDPOINT.startswith("ws://") or CDP_ENDPOINT.startswith("wss://"):
+                    self.browser = self.playwright.chromium.connect(CDP_ENDPOINT)
+                else:
+                    self.browser = self.playwright.chromium.connect_over_cdp(CDP_ENDPOINT)
+                
+                # Get existing contexts or create a new one
+                contexts = self.browser.contexts
+                if contexts:
+                    self.context = contexts[0]
+                    logger.info(f"Connected to existing Chrome with {len(contexts[0].pages)} tabs")
+                else:
+                    self.context = self.browser.new_context()
+                    logger.info("Created new context in connected Chrome")
+                
+                self._cdp_mode = True
+                return
+            except Exception as e:
+                logger.error(f"Failed to connect via CDP: {e}")
+                logger.info("Falling back to standalone browser...")
+        
+        # Standalone mode: Launch new browser
+        self._cdp_mode = False
         
         launch_args = {
             "headless": HEADLESS,
@@ -168,21 +188,30 @@ class BrowserManager:
     def close(self):
         try:
             if self.context:
-                self.context.close()
+                # Don't close context in CDP mode, just disconnect
+                if not getattr(self, '_cdp_mode', False):
+                    self.context.close()
         except Exception as e:
             logger.warning(f"Error closing context: {e}")
         finally:
             self.context = None
             
         try:
+            if hasattr(self, 'browser') and self.browser:
+                if not getattr(self, '_cdp_mode', False):
+                    self.browser.close()
+        except Exception as e:
+            logger.warning(f"Error closing browser: {e}")
+        finally:
+            if hasattr(self, 'browser'):
+                self.browser = None
+        
+        try:
             if self.playwright:
                 self.playwright.stop()
         except Exception as e:
              logger.warning(f"Error stopping playwright: {e}")
         finally:
-             # Do not set self.playwright to None here if we want to reuse it?
-             # But start() creates a new generic one.
-             # Ideally we should clean it up.
-             self.playwright = None # Force re-init next time
+             self.playwright = None
              
         logger.info("Browser Manager Stopped")

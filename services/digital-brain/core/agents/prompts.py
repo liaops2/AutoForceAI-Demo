@@ -13,27 +13,27 @@ Each task must be something that can be performed by either:
 3. "generate_content": Writing text or creating images (e.g., "Write a marketing copy for the campaign").
 4. "rpa_action": Interacting with external platforms (e.g., "Post the article to WeChat").
 
-Return a JSON object with a list of tasks.
+Return ONLY a valid JSON object with a list of tasks. No markdown, no explanation, just pure JSON.
 Format:
-{
+{{
     "summary": "A brief explanation of your plan.",
     "tasks": [
-        {
+        {{
             "step": 1,
             "title": "Short title",
-            "description": " Detailed instruction for the task.",
+            "description": "Detailed instruction for the task.",
             "type": "research|analysis|generate_content|rpa_action",
-            "dependencies": [] 
-        },
-        {
+            "dependencies": []
+        }},
+        {{
             "step": 2,
             "title": "Analyze Results",
             "description": "...",
             "type": "analysis",
             "dependencies": [1]
-        }
+        }}
     ]
-}
+}}
 
 Think step-by-step. Ensure the plan is logical and sequential.
 """

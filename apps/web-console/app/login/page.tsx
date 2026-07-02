@@ -25,9 +25,7 @@ export default function LoginPage() {
             let apiBase = envApiUrl;
 
             if (!apiBase) {
-                const protocol = window.location.protocol; 
-                const hostname = window.location.hostname;
-                apiBase = `${protocol}//${hostname}:8000`;
+                apiBase = window.location.origin;
             }
             
             const res = await fetch(`${apiBase}/auth/wechat/url`);
@@ -72,9 +70,7 @@ export default function LoginPage() {
         let apiBase = envApiUrl;
 
         if (!apiBase) {
-            const protocol = window.location.protocol; 
-            const hostname = window.location.hostname;
-            apiBase = `${protocol}//${hostname}:8000`;
+            apiBase = window.location.origin;
         }
 
         const response = await fetch(`${apiBase}/auth/wechat/login`, {

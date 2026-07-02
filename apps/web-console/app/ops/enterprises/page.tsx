@@ -68,7 +68,7 @@ export default function EnterprisesPage() {
     // Member Delete Confirmation State
     const [memberToDelete, setMemberToDelete] = useState<User | null>(null);
 
-    const API_BASE = `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8002'}/api/v1/admin`;
+    const API_BASE = `${process.env.NEXT_PUBLIC_API_URL || ''}/api/v1/admin`;
 
     const fetchOrgUsers = async (orgId: number) => {
         try {

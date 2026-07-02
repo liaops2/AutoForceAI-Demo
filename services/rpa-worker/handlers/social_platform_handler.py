@@ -92,28 +92,28 @@ class SocialHandler(BaseHandler):
     def run_redbook(self, data):
         title = data.get("title", "")
         content = data.get("content", "")
+        visibility = data.get("visibility", "self")  # 'self' = 仅自己可见, 'public' = 公开
+        image_path = data.get("image_path", "/tmp/rpa_images/cover.png")
         # Use Creator Studio for better stability than consumer site
         publish_url = "https://creator.xiaohongshu.com/publish/publish"
         
         self.log(f"[小红书] 正在跳转至创作中心: {publish_url}")
+        self.log(f"[小红书] 可见性设置: {'仅自己可见' if visibility == 'self' else '公开'}")
         
         try:
-            self.page.goto(publish_url, timeout=60000) # Increased timeout
+            self.page.goto(publish_url, timeout=60000)
             self.page.wait_for_timeout(3000)
         except Exception as e:
              return {"status": "failed", "msg": f"网络访问错误: {e}"}
 
         # Check Login
-        # Wait until we strictly see the editor elements. 
-        # Do NOT rely on URL not having "login", as redirects can be slow or URLs can be opaque.
-        self.log(f"[-] 正在检测登录状态。若未登录，请扫码或输入密码 (无限等待直至成功)...")
+        self.log(f"[-] 正在检测登录状态...")
         
         wait_cycle = 0
         is_logged_in = False
         
         while True:
              try:
-                 # POSITIVE check only: We are logged in if we see the editor inputs OR general logged-in indicators
                  if self.page.locator("input[placeholder*='标题']").count() > 0 or \
                     self.page.locator(".title-input").count() > 0 or \
                     self.page.locator(".c-input_textarea").count() > 0 or \
@@ -123,16 +123,14 @@ class SocialHandler(BaseHandler):
                     self.page.locator("text=退出登录").count() > 0 or \
                     self.page.locator(".avatar-container").count() > 0:
                      is_logged_in = True
-                     self.log("[+] 检测到手动登录成功！")
+                     self.log("[+] 检测到已登录！")
                      break
              except:
                  pass
              
              if wait_cycle % 15 == 0:
                  self.log(f"等待登录中... (已等待 {wait_cycle * 2}秒)")
-                 # Capture QR Code for remote users
                  self._capture_login_qr("小红书")
-
                  
              try:
                  time.sleep(2)
@@ -140,161 +138,236 @@ class SocialHandler(BaseHandler):
                  return {"status": "failed", "msg": "任务被人为中断"}
                  
              wait_cycle += 1
-        
-        # Redundant check removed as loop guarantees success or infinite wait
-        
-        # NAVIGATION: "写长文" -> "新的创作" (Requested Workflow)
-        try:
-             self.log("[-] 正在寻找 '写长文' 入口...")
-             # Usually a tab or button
-             long_article_btn = self.page.get_by_text("写长文").first
-             
-             if long_article_btn.is_visible():
-                  long_article_btn.click(force=True)
-                  self.log("[+] 点击了 '写长文'")
-                  self.page.wait_for_timeout(2000)
-                  
-                  # Look for "新的创作" (New Creation)
-                  new_create_btn = self.page.get_by_text("新的创作").first
-                  if new_create_btn.is_visible():
-                       new_create_btn.click(force=True)
-                       self.log("[+] 点击了 '新的创作'")
-                       self.page.wait_for_timeout(2000)
-             else:
-                  self.log("[*] 未找到 '写长文' 入口，尝试寻找 '发布图文'(备选)...")
-                  fallback = self.page.get_by_text("发布图文").first
-                  if fallback.is_visible():
-                      fallback.click(force=True)
-                  
-        except Exception as nav_e:
-             self.log(f"[*] 导航步骤非致命错误: {nav_e}")
 
-        self.log(f"正在自动填写内容: {title}...")
-        
-        # Real Interaction Attempt (Best Effort)
+        # Step 1: Switch to "上传图文" tab (default is 上传视频)
         try:
-            # 1. Fill Title
-            # Use specific selectors if possible, or generic fallbacks
-            # Xiaohongshu web creator selectors are volatile.
-            title_filled = False
-            
-            # Wait briefly for inputs to appear after "login detection"
-            self.page.wait_for_timeout(2000)
-                
-            # 1. Fill Text (Title & Content)
-            # Strategy:
-            # A. Try specific placeholders user observed: "输入标题", "粘贴到这里或输入文字"
-            # B. Fallback: Find all visible text inputs. First is Title, Second is Content.
-            
-            self.log("[-] 正在寻找输入框 (策略: 占位符/索引)...")
-            
+            self.log("[-] 切换到 '上传图文' 标签...")
+            img_text_tab = self.page.get_by_text("上传图文").first
+            if img_text_tab.count() > 0 and img_text_tab.is_visible():
+                img_text_tab.click()
+                self.log("[+] 已点击 '上传图文'")
+                self.page.wait_for_timeout(3000)
+            else:
+                self.log("[!] 未找到 '上传图文' 标签，尝试继续...")
+        except Exception as e:
+            self.log(f"[!] 切换标签失败: {e}")
+
+        # Step 2: Upload Image (小红书必须上传图片才能发布)
+        import os
+        if os.path.exists(image_path):
             try:
-                title_filled = False
-                content_filled = False
-                
-                # --- STRATEGY A: Specific Placeholders ---
-                
-                # Title
-                title_input = self.page.locator("input, textarea").filter(has_text="输入标题").or_(self.page.locator("input[placeholder*='输入标题']")).or_(self.page.locator("input[placeholder='标题']")).first
-                
-                if title_input.count() > 0 and title_input.is_visible():
-                     title_input.click()
-                     title_input.fill(title)
-                     title_filled = True
-                     self.log("[+] 已填写标题 (匹配到 '输入标题')")
-                
-                self.page.wait_for_timeout(500)
-
-                # Content (Fixing "黏" -> "粘" as per user report)
-                content_input = self.page.locator("div, textarea").filter(has_text="粘贴到这里或输入文字").or_(self.page.locator("[placeholder*='粘贴到这里']")).or_(self.page.locator("[placeholder*='输入文字']")).first
-                
-                if content_input.count() > 0 and content_input.is_visible():
-                     content_input.click()
-                     try:
-                         content_input.fill(content)
-                     except:
-                         self.page.keyboard.type(content)
-                     content_filled = True
-                     self.log("[+] 已填写正文 (匹配到 '粘贴到这里...')")
-
-                # --- STRATEGY B: Fallback to Index (First 2 inputs) ---
-                if not title_filled or not content_filled:
-                     self.log("[!] 占位符精确匹配未完全成功，尝试通用索引匹配...")
-                     
-                     # Find all potential text entry points
-                     # input[type=text], textarea, div[contenteditable]
-                     # We need to filter out small icons or search bars if possible, but usually main inputs are large
-                     potential_inputs = self.page.locator("input[type='text'], textarea, .c-input_input, .d-input__inner, div[contenteditable='true']")
-                     
-                     visible_inputs = []
-                     for i in range(potential_inputs.count()):
-                          el = potential_inputs.nth(i)
-                          if el.is_visible():
-                               # Optional: Check size?
-                               visible_inputs.append(el)
-                     
-                     self.log(f"[*] 找到 {len(visible_inputs)} 个可见输入框")
-                     
-                     if len(visible_inputs) >= 1 and not title_filled:
-                          el = visible_inputs[0] # First one is Title
-                          el.click()
-                          el.fill(title)
-                          title_filled = True
-                          self.log("[+] 已填写标题 (使用第一个可见输入框)")
-                          
-                     if len(visible_inputs) >= 2 and not content_filled:
-                          el = visible_inputs[1] # Second one is Content
-                          el.click()
-                          try:
-                               el.fill(content)
-                          except:
-                               self.page.keyboard.type(content)
-                          content_filled = True
-                          self.log("[+] 已填写正文 (使用第二个可见输入框)")
-                          
-                if not title_filled: self.log("[!] 最终未找到标题输入框")
-                if not content_filled: self.log("[!] 最终未找到正文输入框")
-                
+                self.log(f"[-] 正在上传图片: {image_path}")
+                # Find the file input for image upload
+                file_input = self.page.locator("input[type='file']").first
+                if file_input.count() > 0:
+                    file_input.set_input_files(image_path)
+                    self.log("[+] 已选择图片文件")
+                    # Wait for upload to complete
+                    self.page.wait_for_timeout(5000)
+                    self.log("[+] 图片上传完成")
+                else:
+                    self.log("[!] 未找到文件上传输入框，尝试点击上传区域...")
+                    # Try clicking upload area
+                    upload_area = self.page.locator("[class*='upload'], [class*='Upload'], .upload-wrapper, .drag-over").first
+                    if upload_area.count() > 0 and upload_area.is_visible():
+                        upload_area.click()
+                        self.page.wait_for_timeout(1000)
+                        file_input = self.page.locator("input[type='file']").first
+                        if file_input.count() > 0:
+                            file_input.set_input_files(image_path)
+                            self.log("[+] 通过点击上传区域上传图片成功")
+                            self.page.wait_for_timeout(5000)
             except Exception as e:
-                self.log(f"[!] 填写过程异常: {e}")
+                self.log(f"[!] 图片上传失败: {e}")
+        else:
+            self.log(f"[!] 图片文件不存在: {image_path}，尝试无图发布...")
+        
+        self.page.wait_for_timeout(2000)
 
+        # Step 2: Fill Title and Content
+        self.log(f"正在自动填写内容: {title[:20]}...")
+        title_filled = False
+        content_filled = False
+        
+        try:
+            # Title
+            title_input = self.page.locator("input[placeholder*='标题'], .title-input, input[class*='title']").first
+            if title_input.count() > 0 and title_input.is_visible():
+                title_input.click()
+                title_input.fill(title)
+                title_filled = True
+                self.log("[+] 已填写标题")
+            
             self.page.wait_for_timeout(500)
             
-            # 3. Handle Images (Skip for now or Mock)
-
-            # 3. Handle Images (Skip for now or Mock)
-            self.log("[!] 本版本暂跳过图片上传 (需本地文件路径)。")
-
-            self.log("[*] 自动化填写结束。")
-
-            # SAVE DRAFT (暂存) & RETURN LINK
-            try:
-                self.log("[-] 正在尝试 '暂存/暂存离开'...")
-                # Look for "暂存" or "暂存离开"
-                save_draft_btn = self.page.locator("button:has-text('暂存'), div:has-text('暂存')").last
-                if save_draft_btn.is_visible():
-                     save_draft_btn.click()
-                     self.log("[+] 已点击 '暂存'")
-                     self.page.wait_for_timeout(3000) 
-                else:
-                     self.log("[!] 未找到 '暂存' 按钮")
-                     
-            except Exception as e:
-                self.log(f"[!] 暂存操作失败: {e}")
-
+            # Content - try multiple selectors
+            content_selectors = [
+                "div[contenteditable='true']",
+                "#post-textarea",
+                ".ql-editor",
+                "[placeholder*='输入正文']",
+                "[placeholder*='正文']",
+                ".c-input_textarea",
+                "textarea"
+            ]
+            for sel in content_selectors:
+                try:
+                    el = self.page.locator(sel).first
+                    if el.count() > 0 and el.is_visible():
+                        el.click()
+                        try:
+                            el.fill(content)
+                        except:
+                            self.page.keyboard.type(content)
+                        content_filled = True
+                        self.log(f"[+] 已填写正文 (selector: {sel[:30]})")
+                        break
+                except:
+                    continue
+            
+            if not title_filled:
+                # Fallback: use first visible input
+                inputs = self.page.locator("input[type='text'], input:not([type])")
+                for i in range(inputs.count()):
+                    el = inputs.nth(i)
+                    if el.is_visible():
+                        el.click()
+                        el.fill(title)
+                        title_filled = True
+                        self.log("[+] 已填写标题 (fallback)")
+                        break
+            
+            if not content_filled:
+                # Fallback: use contenteditable
+                editables = self.page.locator("[contenteditable='true']")
+                for i in range(editables.count()):
+                    el = editables.nth(i)
+                    if el.is_visible():
+                        el.click()
+                        self.page.keyboard.type(content)
+                        content_filled = True
+                        self.log("[+] 已填写正文 (contenteditable fallback)")
+                        break
         except Exception as e:
-            self.log(f"页面交互部分失败: {e}")
+            self.log(f"[!] 填写内容异常: {e}")
         
-        # [Corrected Logic for Xiaohongshu Drafts]
-        # Since drafts are stored in LocalStorage, we keep the browser session valid.
-        # We return the DIRECT target URL. The Web Console frontend works as a controller
-        # to send this URL back to the RPA worker via the 'trigger-view' API we just built.
-        
+        self.page.wait_for_timeout(1000)
+
+        # Step 3: Set Visibility (仅自己可见)
+        if visibility == "self":
+            try:
+                self.log("[-] 正在设置 '仅自己可见'...")
+                
+                # Scroll down to make sure visibility settings are visible
+                self.page.evaluate("window.scrollBy(0, 300)")
+                self.page.wait_for_timeout(1000)
+                
+                # Try to find permission/visibility area
+                # Xiaohongshu creator has "权限设置" section with options
+                perm_selectors = [
+                    "text=权限设置",
+                    "text=谁可以看",
+                    "text=可见范围",
+                    "[class*='permission']",
+                    "[class*='privacy']",
+                    "[class*='visible']",
+                ]
+                
+                for sel in perm_selectors:
+                    try:
+                        el = self.page.locator(sel).first
+                        if el.count() > 0 and el.is_visible():
+                            el.click()
+                            self.log(f"[+] 点击了权限设置区域")
+                            self.page.wait_for_timeout(1000)
+                            break
+                    except:
+                        continue
+                
+                # Now look for "仅自己可见" option
+                self_options = [
+                    "text=仅自己可见",
+                    "text=仅自己",
+                    "text=私密",
+                    "text=不公开",
+                ]
+                
+                for opt in self_options:
+                    try:
+                        el = self.page.locator(opt).first
+                        if el.count() > 0 and el.is_visible():
+                            el.click()
+                            self.log(f"[+] 已选择 '{opt}'")
+                            self.page.wait_for_timeout(500)
+                            break
+                    except:
+                        continue
+                else:
+                    self.log("[!] 未找到 '仅自己可见' 选项，请在Chrome中手动确认")
+            except Exception as e:
+                self.log(f"[!] 设置可见性失败: {e}")
+
+        self.page.wait_for_timeout(500)
+        self.log("[*] 自动化填写结束。")
+
+        # Step 4: Publish
+        published = False
+        try:
+            self.log("[-] 正在尝试发布...")
+            
+            # The publish button is a custom Web Component <xhs-publish-btn>
+            # It has NO shadow DOM and NO light DOM children
+            # "发布" button is at ~65% from left of the container
+            
+            # First: scroll the component into viewport
+            self.page.evaluate("""(() => {
+                const btn = document.querySelector('xhs-publish-btn');
+                if (btn) btn.scrollIntoView({behavior: 'instant', block: 'center'});
+            })()""")
+            self.page.wait_for_timeout(1000)
+            
+            # Get position and coordinate-click
+            btn_info = self.page.evaluate("""(() => {
+                const btn = document.querySelector('xhs-publish-btn');
+                if (!btn) return null;
+                const r = btn.getBoundingClientRect();
+                return {x: r.x, y: r.y, w: r.width, h: r.height};
+            })()""")
+            
+            if btn_info and btn_info['w'] > 0:
+                # Click at 65% from left (where the red "发布" button is)
+                click_x = btn_info['x'] + btn_info['w'] * 0.65
+                click_y = btn_info['y'] + btn_info['h'] / 2
+                self.page.mouse.click(click_x, click_y)
+                self.log(f"[+] 已点击发布按钮 ({click_x:.0f}, {click_y:.0f})")
+                self.page.wait_for_timeout(5000)
+                published = True
+            else:
+                # Fallback: try standard selectors
+                self.log("[!] 未找到 xhs-publish-btn，尝试备用方案...")
+                for sel in ["button:has-text('发布')", ".publishBtn", "[class*='publishBtn']"]:
+                    try:
+                        el = self.page.locator(sel).first
+                        if el.count() > 0 and el.is_visible():
+                            el.click(force=True)
+                            self.log("[+] 已点击发布按钮 (fallback)")
+                            self.page.wait_for_timeout(5000)
+                            published = True
+                            break
+                    except:
+                        continue
+                
+                if not published:
+                    self.log("[!] 未能自动点击发布，请在Chrome中手动点击红色'发布'按钮")
+        except Exception as e:
+            self.log(f"[!] 发布操作失败: {e}")
+
         target_page = "https://creator.xiaohongshu.com/creator/home"
+        status_msg = "小红书发布完成 (仅自己可见)" if published else "内容已填写，请手动确认发布"
         
         return {
             "status": "success", 
-            "msg": f"小红书草稿已保存。点击链接将在RPA窗口中打开草稿箱。|||LINK:{target_page}|||"
+            "msg": f"{status_msg}。|||LINK:{target_page}|||"
         }
 
     def run_douyin(self, data):

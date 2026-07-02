@@ -1,10 +1,10 @@
 "use client";
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { Send, CheckCircle, Clock, ArrowRight, Loader2, Play } from 'lucide-react';
+import { Send, CheckCircle, Clock, ArrowRight, Loader2, Play, XCircle, RotateCw } from 'lucide-react';
 import Link from 'next/link';
 
-const API_URL = "http://localhost:8000";
+const API_URL = "";
 
 export default function MissionPage() {
   const searchParams = useSearchParams();
@@ -14,6 +14,7 @@ export default function MissionPage() {
   const [mission, setMission] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [planning, setPlanning] = useState(false); // AI thinking state
+  const [polling, setPolling] = useState(false); // Auto-refresh
 
   // Load Employee details
   useEffect(() => {
@@ -41,12 +42,10 @@ export default function MissionPage() {
         
         if (res.ok) {
             const data = await res.json();
-            // Poll for updates if it was async, or just set if sync
             setMission(data); 
-            // If the plan is empty, we might need to poll. 
-            // Our backend implementation was synchronous for the demo, so `data` should have tasks.
             if (data.id) {
                  fetchMissionDetails(data.id);
+                 setPolling(true); // Start auto-polling
             }
         }
     } catch (e) {
@@ -66,6 +65,34 @@ export default function MissionPage() {
           setMission(data);
       }
   };
+
+  // Auto-poll mission details while in progress
+  useEffect(() => {
+    if (!polling || !mission?.mission?.id) return;
+    const status = mission.mission.status;
+    if (status === 'completed' || status === 'failed') {
+      setPolling(false);
+      return;
+    }
+    const interval = setInterval(async () => {
+      try {
+        const token = localStorage.getItem('token');
+        const res = await fetch(`${API_URL}/agents/missions/${mission.mission.id}`, {
+          headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setMission(data);
+          if (data.mission?.status === 'completed' || data.mission?.status === 'failed') {
+            setPolling(false);
+          }
+        }
+      } catch (e) {
+        console.error('Poll error:', e);
+      }
+    }, 3000);
+    return () => clearInterval(interval);
+  }, [polling, mission?.mission?.id]);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-200 p-8 flex flex-col h-screen">
@@ -119,7 +146,14 @@ export default function MissionPage() {
                         </div>
                    ) : (
                        <div className="text-center p-4 bg-slate-950/50 rounded-lg border border-slate-800 text-slate-500 text-sm">
-                           Mission in progress. Check the plan on the right.
+                           {polling ? (
+                             <span className="flex items-center justify-center gap-2">
+                               <Loader2 size={14} className="animate-spin text-indigo-400" />
+                               正在执行任务中... 自动刷新
+                             </span>
+                           ) : (
+                             <span>Mission {mission.mission?.status === 'completed' ? '✅ 已完成' : mission.mission?.status === 'failed' ? '❌ 失败' : '已就绪'}</span>
+                           )}
                        </div>
                    )}
                </div>
@@ -132,9 +166,17 @@ export default function MissionPage() {
                        <Clock className="mr-2 h-4 w-4 text-indigo-400" /> Execution Plan
                    </h2>
                    {mission && (
-                       <span className="text-xs px-2 py-1 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 uppercase font-bold">
-                           {mission.mission?.status}
-                       </span>
+                       <div className="flex items-center gap-3">
+                           <span className="text-xs px-2 py-1 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 uppercase font-bold">
+                               {mission.mission?.status}
+                           </span>
+                           {polling && <Loader2 size={14} className="animate-spin text-indigo-400" />}
+                           {mission.tasks && (
+                             <span className="text-xs text-slate-500">
+                               {mission.tasks.filter((t: any) => t.status === 'completed').length}/{mission.tasks.length} 完成
+                             </span>
+                           )}
+                       </div>
                    )}
                </div>
                
@@ -159,7 +201,8 @@ export default function MissionPage() {
                            {/* Timeline Dot */}
                            <div className={`absolute left-[-9px] top-0 w-4 h-4 rounded-full border-2 ${
                                task.status === 'completed' ? 'bg-green-500 border-green-500' : 
-                               task.status === 'in_progress' ? 'bg-indigo-500 border-indigo-500' : 
+                               task.status === 'running' ? 'bg-indigo-500 border-indigo-500 animate-pulse' : 
+                               task.status === 'failed' ? 'bg-red-500 border-red-500' :
                                'bg-slate-900 border-slate-600'
                            }`}></div>
 
@@ -176,9 +219,15 @@ export default function MissionPage() {
                                <p className="text-sm text-slate-400 mb-3">{task.description}</p>
                                
                                {/* Output Area (if any) */}
-                               {task.result_data && (
-                                   <div className="bg-slate-950 p-3 rounded text-xs font-mono text-green-400 border border-slate-800 mt-2">
-                                       {JSON.stringify(task.result_data)}
+                               {task.result_data && task.result_data.output && (
+                                   <div className="bg-slate-950 p-3 rounded text-xs text-green-300 border border-slate-800 mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap">
+                                       {task.result_data.output.slice(0, 500)}
+                                       {task.result_data.output.length > 500 && <span className="text-slate-600">...</span>}
+                                   </div>
+                               )}
+                               {task.error_log && (
+                                   <div className="bg-red-950/30 p-3 rounded text-xs text-red-400 border border-red-900/30 mt-2">
+                                       {task.error_log}
                                    </div>
                                )}
                            </div>

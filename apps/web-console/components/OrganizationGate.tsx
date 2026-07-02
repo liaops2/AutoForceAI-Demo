@@ -27,7 +27,7 @@ export default function OrganizationGate({ children }: { children: React.ReactNo
     const [joinCode, setJoinCode] = useState('');
     
     // Check if API_URL is defined, otherwise fallback
-    const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8002';
+    const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
     const API_BASE = `${API_URL}/auth/organization`; // Use config if available
 
     const refreshUser = async () => {

@@ -86,6 +86,11 @@ else:
 
 USER_DATA_DIR = os.path.join(BASE_DIR, "browser_data")
 
+# CDP Connection - Connect to user's existing Chrome browser
+# Set this to connect to a running Chrome instance instead of launching a new one
+# Format: "http://localhost:9222" or ws:// URL
+CDP_ENDPOINT = get_conf("RPA_CDP_ENDPOINT", "")
+
 # Platform Credentials (Deprecated in Local Mode)
 ZHIHU_COOKIE = os.getenv("ZHIHU_COOKIE", "")
 WECHAT_COOKIE = os.getenv("WECHAT_COOKIE", "")

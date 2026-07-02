@@ -3,7 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { Plus, User, Zap, Briefcase } from 'lucide-react';
 import Link from 'next/link';
 
-const API_URL = "http://localhost:8000";
+const API_URL = "";
 
 export default function WorkforcePage() {
   const [employees, setEmployees] = useState([]);

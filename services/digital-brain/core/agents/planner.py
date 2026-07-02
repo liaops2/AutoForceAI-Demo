@@ -1,16 +1,56 @@
 import json
+import os
+import requests
 from sqlalchemy.orm import Session
-from database.models import Mission, DigitalEmployee, MissionTask, TaskStatus, MissionStatus
-# from core.llm.factory import ModelFactory
-from branding_monitor.engines.zhipu_client import ZhipuClient
+from database.models import Mission, DigitalEmployee, MissionTask, MissionStatus
 from .prompts import PLANNING_PROMPT
 
 class MissionPlanner:
     def __init__(self, db: Session):
         self.db = db
-        # Initialize LLM provider (Zhipu/GLM-4)
-        # using ZhipuClient directly as ModelFactory is deprecated
-        self.llm = ZhipuClient()
+        # Use SiliconFlow (Qwen2.5-72B) as primary LLM, fallback to ZhipuClient
+        self.sf_api_key = os.getenv("SILICONFLOW_API_KEY")
+        self.sf_base_url = os.getenv("SILICONFLOW_BASE_URL", "https://api.siliconflow.cn/v1")
+        self.sf_model = os.getenv("SILICONFLOW_MODEL", "Qwen/Qwen2.5-72B-Instruct")
+        
+        if not self.sf_api_key:
+            # Fallback to ZhipuClient
+            from branding_monitor.engines.zhipu_client import ZhipuClient
+            self.llm = ZhipuClient()
+        else:
+            self.llm = None
+
+    def _query_llm(self, prompt: str) -> str:
+        """Query LLM using SiliconFlow or fallback"""
+        if self.sf_api_key and self.llm is None:
+            try:
+                resp = requests.post(
+                    f"{self.sf_base_url}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {self.sf_api_key}",
+                        "Content-Type": "application/json"
+                    },
+                    json={
+                        "model": self.sf_model,
+                        "messages": [{"role": "user", "content": prompt}],
+                        "temperature": 0.3,
+                        "max_tokens": 2000
+                    },
+                    timeout=60
+                )
+                data = resp.json()
+                if "choices" in data:
+                    return data["choices"][0]["message"]["content"]
+                else:
+                    print(f"[Planner] SiliconFlow error: {data.get('error', data)}")
+            except Exception as e:
+                print(f"[Planner] SiliconFlow request failed: {e}")
+        
+        # Fallback to ZhipuClient
+        if self.llm:
+            return self.llm.query(prompt, enable_search=False)
+        
+        return ""
 
     def create_plan(self, mission_id: int):
         """
@@ -38,8 +78,7 @@ class MissionPlanner:
         
         # Call LLM
         print(f"[Planner] Asking LLM to plan for: {mission.title}")
-        # Disable search for planning logic, we want reasoning based on internal knowledge/prompt
-        content = self.llm.query(prompt, enable_search=False)
+        content = self._query_llm(prompt)
         
         # Parse JSON
         try:
@@ -67,7 +106,7 @@ class MissionPlanner:
                     task_type=task.get("type", "analysis"),
                     order_index=task.get("step", 1),
                     dependency_task_ids=task.get("dependencies", []),
-                    status=TaskStatus.PENDING
+                    status="pending"
                 )
                 self.db.add(db_task)
             
@@ -76,34 +115,6 @@ class MissionPlanner:
             
         except Exception as e:
             print(f"[Planner] Failed to parse plan: {e}")
-            print(f"[Planner] Raw content: {content}")
-            # Don't crash, just leave mission in planning
+            print(f"[Planner] Raw content: {content[:300]}")
             mission.plan_summary = f"Planning failed: {str(e)}"
             self.db.commit()
-
-            
-            tasks = []
-            for task_data in plan_data.get("tasks", []):
-                new_task = MissionTask(
-                    mission_id=mission.id,
-                    title=task_data["title"],
-                    description=task_data["description"],
-                    task_type=task_data["type"],
-                    status=TaskStatus.PENDING,
-                    order_index=task_data.get("step", 0),
-                    dependency_task_ids=task_data.get("dependencies", [])
-                )
-                self.db.add(new_task)
-                tasks.append(new_task)
-            
-            # Update status to READY/IN_PROGRESS (Logic dictates we start later, but plan is done)
-            mission.status = MissionStatus.IN_PROGRESS 
-            self.db.commit()
-            
-            print(f"[Planner] Plan created with {len(tasks)} tasks.")
-            return plan_data
-            
-        except Exception as e:
-            print(f"[Planner] Error parsing plan: {e}")
-            print(f"Raw Content: {content}")
-            raise e
